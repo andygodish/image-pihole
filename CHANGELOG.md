@@ -1,3 +1,9 @@
+## 2026.11.0-2 - 2026-12-06
+
+- [b5d26aa](https://github.com/andygodish/image-pihole/commit/b5d26aae2e2891b9cd9151e2f077e9c5c0e6d9a1) chore(deps): update renovate/renovate docker tag to v45.16.2 (#23)
+- [9be6637](https://github.com/andygodish/image-pihole/commit/9be66379f0f2fe65d16cdab20d759bd4f0b2fc9f) chore(deps): update dependency andygodish/image-pihole to v2026.11.0-1 (#20)
+- [6b1f564](https://github.com/andygodish/image-pihole/commit/6b1f5642429fc6e6ae3905ae5042008747fc6a98) chore(deps): update renovate/renovate docker tag to v45.15.3 (#21)
+
 ## 2026.11.0-1 - 2026-11-27
 
 - [1a1fbbb](https://github.com/andygodish/image-pihole/commit/1a1fbbbf3c4d19717c8e1ad3d30ce50e1019160c) fix: testing the removal of freeipa dns stuff (#19)
