@@ -1,0 +1,10 @@
+[Unit]
+Description=Synchronize Pi-hole local DNS records from a verified primary backup
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pihole-local-dns-sync --apply
+UMask=0077
+TimeoutStartSec=infinity
