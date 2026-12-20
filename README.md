@@ -519,7 +519,25 @@ the originating hostname is recorded in `manifest.json`:
 Each copied file is flushed and read back for checksum verification before the
 remote `.partial` directory is renamed into a completed set. Local staging is
 deleted only after successful publication. Failed staging and remote partial
-sets remain for investigation. No prior backups are deleted automatically.
+sets remain for investigation. After successful publication, retention keeps the 30 newest recognized
+completed backup sets for this source hostname and volume and deletes older
+recognized sets. Failed backups skip cleanup. Incomplete, foreign, malformed,
+unexpected or symlinked sets are excluded from the count and left untouched.
+This check recognizes published sets by name, expected files, manifest and
+checksum-list format; it does not rehash every old backup. Counted sets are not
+necessarily usable: periodically verify checksums and exercise restoration.
+A dry run lists the current count and deletion candidates without stopping
+Pi-hole or deleting anything:
+
+```bash
+sudo make backup-retention-dry-run
+```
+
+A successful manual backup creates a new set and may change that list by one.
+Review the preview before starting the backup. Retention counts sets, not days;
+manual backups count too. Deletion failures fail the job after the new backup
+has been published. Failed local staging and remote partial sets are not
+automatically pruned. The lock is local, so use one writer for this source.
 Because this is a hard NFS mount, NAS I/O may block beyond the initial mount
 timeout. The service has no overall timeout; a blocked transfer keeps the
 backup lock, with Pi-hole already restarted. A NAS failure during preflight
@@ -558,8 +576,8 @@ Before calling this a verified recovery solution:
 - Add external alerts for failed/stale backups, missing scheduled runs, low
   space, and DNS recovery failures. Currently failures are visible only through
   service exit status and the journal; no email/webhook is configured.
-- Implement and verify the proposed 7 daily / 4 weekly / 3 monthly retention
-  policy. Until then all completed and failed sets are retained; monitor space.
+- Verify count-based retention and monitor storage, including failed staging and
+  partial sets that are excluded from cleanup.
 - Provision the second independent resolver, then implement one-way shared
   configuration replication separately. No replication is implemented here.
 
