@@ -566,3 +566,66 @@ Before calling this a verified recovery solution:
 Run `make backup-test` for isolated safety tests; they do not contact Docker or
 the NAS. Production validation still requires the check, first overnight backup,
 and isolated restore exercise above.
+
+## Secondary local DNS synchronization
+
+The host-side `scripts/sync-local-dns.py` copies Pi-hole v6 `dns.hosts` and
+`dns.cnameRecords` from the newest completed, checksummed primary backup into
+an existing secondary. It does not restore the volume, `.env`, credentials,
+query history, filtering lists, DHCP or upstream settings. This is one-way
+replication, not a backup or automatic client failover. Use a separate retained
+backup for recovery. Do not edit either Pi-hole during a run.
+
+The default values are specific to the homelab: read-only NFS mount
+`/mnt/pihole-backups` from `192.168.1.55:/pihole.home.arpa`, source hostname
+`wayne`, container `pihole-new` and secondary address `192.168.1.63`. The
+script's options can override these values for manual use; customize the
+service unit for another deployment. It needs Python 3.11 or later, Docker,
+`findmnt`, `stat`, and `dig`. No remote Docker context is supported. It checks
+that the mount is the expected read-only NFS export, accepts only the newest
+completed set younger than 48 hours, checks all backup files and manifest,
+requires the source hostname and exact image reference to match, and validates
+record syntax. It rejects an empty record set, deletions, address changes and
+more than 10 additions unless a reviewed manual apply explicitly permits the
+latter three. An invalid newest backup stops the job; it does not silently fall
+back to an older one. Checksums do not establish that valid records are correct.
+
+On the secondary, after pulling the version containing these files, run:
+
+```bash
+sudo make local-dns-sync-install
+sudo /usr/local/sbin/pihole-local-dns-sync
+```
+
+The first command installs the script and units without enabling the timer;
+the second previews the newest backup and differences. Review the output and
+compare the records with the primary UI. Apply additions with:
+
+```bash
+sudo /usr/local/sbin/pihole-local-dns-sync --apply --backup PREVIEWED_SET_NAME
+```
+
+If the preview shows intended removals, changed addresses or more than ten
+additions, review the entire output before a manual run with `--apply --backup PREVIEWED_SET_NAME
+--allow-removals`. Never add that override to the timer. The script saves the
+previous record lists under `/var/lib/pihole-local-dns-sync/previous.json`,
+applies both settings through FTL and checks their configuration and local A,
+AAAA and CNAME responses over UDP and TCP. On failure it attempts and checks a
+rollback. A power loss, forced termination, or failed rollback may require
+manual intervention. Review the output and the secondary UI; test public DNS
+and reverse records separately. Only after a successful manual run and UI check:
+
+```bash
+sudo systemctl enable --now pihole-local-dns-sync.timer
+systemctl list-timers --all pihole-local-dns-sync.timer
+sudo systemctl status pihole-local-dns-sync.service --no-pager
+```
+
+The timer checks hourly and catches up after downtime. It does not change a
+running backup and refuses stale or invalid backups. Reinstall after script or
+unit changes. Failures are recorded in the systemd journal; external alerts
+are not implemented. A hard NFS mount can block the job and hold its lock.
+Verify synchronization freshness independently. An unsuccessful update leaves
+the last good state when rollback succeeds, and the secondary should continue
+serving DNS while the NAS or primary is unavailable. The DNS validation does not
+prove client failover or that the source records are correct.

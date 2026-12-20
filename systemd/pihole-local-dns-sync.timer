@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new Pi-hole local DNS backup hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

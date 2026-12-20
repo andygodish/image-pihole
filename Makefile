@@ -10,7 +10,7 @@ RENOVATE_IMAGE ?= renovate/renovate:45.44.5
 COMPOSE        := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: pull proxy-network verify-env verify-release build build-multiarch config verify-runtime verify-ports fix-permissions up run up-local down stop restart logs status ps test backup-check backup-install backup-test renovate-validate renovate-dry-run help
+.PHONY: pull proxy-network verify-env verify-release build build-multiarch config verify-runtime verify-ports fix-permissions up run up-local down stop restart logs status ps test backup-check backup-install backup-test local-dns-sync-install local-dns-sync-test renovate-validate renovate-dry-run help
 
 verify-env:
 	@test -s version.txt || { echo "Missing version.txt"; exit 1; }
@@ -72,6 +72,15 @@ backup-check:
 backup-test:
 	python3 scripts/test_backup.py
 
+# Installation does not start or enable the timer. Preview and run manually first.
+local-dns-sync-install:
+	install -m 0755 -o root -g root scripts/sync-local-dns.py /usr/local/sbin/pihole-local-dns-sync
+	install -m 0644 -o root -g root systemd/pihole-local-dns-sync.service systemd/pihole-local-dns-sync.timer /etc/systemd/system/
+	systemctl daemon-reload
+
+local-dns-sync-test:
+	python3 scripts/test_sync_local_dns.py
+
 # Checks the binary and runtime defaults without starting the service or publishing ports.
 test: verify-env
 	docker run --rm --network none --entrypoint /bin/bash $(IMAGE_NAME):$(VERSION_TAG) -ec 'pihole-FTL --version; test "$$PIHOLE_UID" = 10006; test "$$DNSMASQ_USER" = pihole'
@@ -92,6 +101,8 @@ help:
 	@echo "backup-check            Check backup prerequisites without stopping DNS (sudo)"
 	@echo "backup-install          Install backup script/units; timer stays disabled (sudo)"
 	@echo "backup-test             Run backup safety checks without Docker/NAS access"
+	@echo "local-dns-sync-install  Install secondary DNS sync and units without enabling them"
+	@echo "local-dns-sync-test     Run local DNS sync tests"
 	@echo "test                    Check the built image's binary and runtime defaults"
 	@echo "renovate-validate       Validate dependency automation configuration"
 	@echo "renovate-dry-run        Inspect Renovate dependency extraction locally"
