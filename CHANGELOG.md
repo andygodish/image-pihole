@@ -1,3 +1,8 @@
+## 2026.12.0-1 - 2026-12-20
+
+- [c88d77c](https://github.com/andygodish/image-pihole/commit/c88d77cf26dd7b9a47620a4123a04ff6f335546a) chore: add a count limit to backup script (#28)
+- [629b9a1](https://github.com/andygodish/image-pihole/commit/629b9a1658c048f734a11cd312b0c2bbf1a6431b) chore(deps): update dependency andygodish/image-pihole to v2026.12.0-0 (#27)
+
 ## 2026.12.0-0 - 2026-12-20
 
 - [5994e6b](https://github.com/andygodish/image-pihole/commit/5994e6b59a8b35d808a47ee41f9fb3ae3dad23ea) chore(deps): update pihole/pihole docker tag to v2026.12.0 (#25)
