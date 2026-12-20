@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -206,12 +207,74 @@ def publish(local, destination, expected_source):
     return final
 
 
+# Only directories published by this backup format and matching this source are
+# eligible. Never traverse unexpected contents or count partial/foreign sets.
+KEEP_COMPLETED = 30
+SET_NAME = re.compile(r"^(\d{8}T\d{6}Z)-[a-z0-9_]{8}$")
+RECOVERY_FILES = {"config.tar.gz", "pihole-data.tar.gz", "manifest.json", "SHA256SUMS"}
+CHECKED_FILES = RECOVERY_FILES - {"SHA256SUMS"}
+
+
+def is_completed_set(path, hostname, volume):
+    match = SET_NAME.fullmatch(path.name)
+    if not match or path.is_symlink() or not path.is_dir():
+        return False
+    try:
+        datetime.datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ")
+        entries = list(path.iterdir())
+        if {entry.name for entry in entries} != RECOVERY_FILES:
+            return False
+        if any(entry.is_symlink() or not entry.is_file() for entry in entries):
+            return False
+        manifest = json.loads((path / "manifest.json").read_text())
+        if (not isinstance(manifest, dict) or manifest.get("hostname") != hostname or manifest.get("volume") != volume
+                or manifest.get("created_utc") != match.group(1)):
+            return False
+        lines = (path / "SHA256SUMS").read_text().splitlines()
+        checks = [re.fullmatch(r"[0-9a-f]{64}  ([a-zA-Z0-9.-]+)", line) for line in lines]
+        return (all(checks) and len(checks) == len(CHECKED_FILES)
+                and {check.group(1) for check in checks} == CHECKED_FILES)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError, UnicodeError):
+        # An unreadable or malformed set is preserved for investigation.
+        return False
+
+
+def retention(destination, expected_source, volume, *, published=None, dry_run=False):
+    check_mount(destination, expected_source)
+    hostname = socket.gethostname()
+    candidates = sorted((p for p in destination.iterdir()
+                         if is_completed_set(p, hostname, volume)),
+                        key=lambda p: p.name, reverse=True)
+    print(f"Retention: {len(candidates)} recognized completed sets; keep {KEEP_COMPLETED}", flush=True)
+    if published is not None:
+        if published not in candidates:
+            raise RuntimeError("Published backup is not a recognized retention candidate")
+        # Do not prune with a backward clock or other unexpected timestamp order.
+        if candidates and candidates[0].name[:16] > published.name[:16]:
+            raise RuntimeError("A backup is newer than the just-published set; refusing cleanup")
+        candidates.remove(published)
+        candidates.insert(0, published)
+    expired = candidates[KEEP_COMPLETED:]
+    for path in expired:
+        if dry_run:
+            print(f"Would delete: {path.name}", flush=True)
+            continue
+        check_mount(destination, expected_source)
+        if not is_completed_set(path, hostname, volume):
+            raise RuntimeError(f"Retention candidate changed; refusing deletion: {path.name}")
+        shutil.rmtree(path)
+        print(f"Deleted backup: {path.name}", flush=True)
+    if not expired:
+        print("Retention: no completed sets to delete", flush=True)
+    return len(candidates), len(expired)
+
+
 def backup(config, state, volume_path):
     repo, destination, staging = config.repo, config.destination, config.staging
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     local = Path(tempfile.mkdtemp(prefix=stamp + "-", dir=staging))
     print(f"Local recovery set: {local}", flush=True)
-    # Keep failed sets for investigation and manual recovery; never prune here.
+    # Keep failed staging and partial sets for investigation.
     manifest = {
         "created_utc": stamp, "hostname": socket.gethostname(), "volume": config.volume,
         "backup_config": {key: str(value) for key, value in vars(config).items()},
@@ -240,11 +303,14 @@ def backup(config, state, volume_path):
     final = publish(local, destination, config.source)
     shutil.rmtree(local)
     print(f"Backup complete and NAS checksums verified: {final}", flush=True)
+    retention(destination, config.source, config.volume, published=final)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Check prerequisites without stopping Pi-hole")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="Check prerequisites without stopping Pi-hole")
+    modes.add_argument("--retention-dry-run", action="store_true", help="List completed sets that exceed the retention count without deleting or stopping Pi-hole")
     sources = parser.add_mutually_exclusive_group()
     sources.add_argument("--config", type=Path, default=Path("/etc/pihole-backup.json"),
                         help="Deployment settings (default: /etc/pihole-backup.json)")
@@ -254,6 +320,8 @@ def main():
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("Run with sudo")
+    if args.write_config and (args.check or args.retention_dry_run):
+        parser.error("--write-config cannot be combined with a check mode")
     if args.write_config and not args.env_file:
         parser.error("--write-config requires --env-file")
     config = load_env(args.env_file) if args.env_file else load_config(args.config)
@@ -266,6 +334,9 @@ def main():
     config.staging.chmod(0o700)
     with (config.staging / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.retention_dry_run:
+            retention(config.destination, config.source, config.volume, dry_run=True)
+            return
         state, volume_path = preflight(config)
         check_dns(state)
         print("Preflight passed; Pi-hole is still running", flush=True)

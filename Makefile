@@ -10,7 +10,7 @@ RENOVATE_IMAGE ?= renovate/renovate:45.44.5
 COMPOSE        := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: pull proxy-network verify-env verify-release build build-multiarch config verify-runtime verify-ports fix-permissions up run up-local down stop restart logs status ps test backup-check backup-install backup-test local-dns-sync-install local-dns-sync-test renovate-validate renovate-dry-run help
+.PHONY: pull proxy-network verify-env verify-release build build-multiarch config verify-runtime verify-ports fix-permissions up run up-local down stop restart logs status ps test backup-check backup-install backup-test backup-retention-dry-run local-dns-sync-install local-dns-sync-test renovate-validate renovate-dry-run help
 
 verify-env:
 	@test -s version.txt || { echo "Missing version.txt"; exit 1; }
@@ -72,6 +72,9 @@ backup-check:
 backup-test:
 	python3 scripts/test_backup.py
 
+backup-retention-dry-run:
+	python3 scripts/backup.py --retention-dry-run --env-file "$(REPO_ROOT)/.env"
+
 # Installation does not start or enable the timer. Preview and run manually first.
 local-dns-sync-install:
 	install -m 0755 -o root -g root scripts/sync-local-dns.py /usr/local/sbin/pihole-local-dns-sync
@@ -101,6 +104,7 @@ help:
 	@echo "backup-check            Check backup prerequisites without stopping DNS (sudo)"
 	@echo "backup-install          Install backup script/units; timer stays disabled (sudo)"
 	@echo "backup-test             Run backup safety checks without Docker/NAS access"
+	@echo "backup-retention-dry-run  List completed backup sets exceeding 30 (sudo)"
 	@echo "local-dns-sync-install  Install secondary DNS sync and units without enabling them"
 	@echo "local-dns-sync-test     Run local DNS sync tests"
 	@echo "test                    Check the built image's binary and runtime defaults"

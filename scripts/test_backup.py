@@ -1,6 +1,7 @@
 """Safety checks that never contact Docker, DNS, or the NAS."""
 
 import argparse
+import datetime
 import importlib.util
 from contextlib import closing
 import json
@@ -213,6 +214,123 @@ class BackupTests(unittest.TestCase):
                     backup.publish(local, destination, SOURCE)
             self.assertFalse((destination / "recovery-set").exists())
             self.assertTrue(local.exists())
+
+
+
+    def test_retention_only_after_successful_publication(self):
+        for fail in (True, False):
+            with self.subTest(publication_fails=fail), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                staging = root / "staging"
+                staging.mkdir()
+                config = argparse.Namespace(repo=root, destination=root, staging=staging,
+                                            source=SOURCE, volume="test-volume", container=CONTAINER)
+                state = {"Config": {"Image": "test-image"}, "Image": "test-id"}
+                def command(*args, **kwargs):
+                    return "[]" if args[:3] == ("docker", "image", "inspect") else ""
+                def capture(volume, archive, container):
+                    archive.write_bytes(b"test data")
+                final = root / "published"
+                publish_side_effect = RuntimeError("publication failed") if fail else None
+                with patch.object(backup, "git", return_value="revision"), \
+                        patch.object(backup, "run", side_effect=command), \
+                        patch.object(backup, "capture_volume", side_effect=capture), \
+                        patch.object(backup, "check_dns"), \
+                        patch.object(backup, "publish", return_value=final, side_effect=publish_side_effect), \
+                        patch.object(backup, "retention") as retain:
+                    if fail:
+                        with self.assertRaisesRegex(RuntimeError, "publication failed"):
+                            backup.backup(config, state, root)
+                        retain.assert_not_called()
+                    else:
+                        backup.backup(config, state, root)
+                        retain.assert_called_once_with(root, SOURCE, "test-volume", published=final)
+
+    @staticmethod
+    def make_set(root, when, suffix="abcdefgh", hostname="wayne", volume="test-volume"):
+        stamp = when.strftime("%Y%m%dT%H%M%SZ")
+        target = root / f"{stamp}-{suffix}"
+        target.mkdir()
+        (target / "manifest.json").write_text(json.dumps({"hostname": hostname,
+                                                         "volume": volume,
+                                                         "created_utc": stamp}))
+        (target / "config.tar.gz").write_text("config")
+        (target / "pihole-data.tar.gz").write_text("data")
+        (target / "SHA256SUMS").write_text("".join(
+            f"{'a' * 64}  {name}\n" for name in sorted(backup.CHECKED_FILES)))
+        return target
+
+    def test_retention_dry_run_preserves_all_and_lists_oldest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = datetime.datetime(2026, 1, 1)
+            sets = [self.make_set(root, base + datetime.timedelta(days=n)) for n in range(33)]
+            with patch.object(backup, "check_mount"), patch.object(backup.socket, "gethostname", return_value="wayne"), \
+                    patch("builtins.print") as output:
+                count, removed = backup.retention(root, SOURCE, "test-volume", dry_run=True)
+            self.assertEqual((count, removed), (33, 3))
+            self.assertTrue(all(p.exists() for p in sets))
+            printed = " ".join(str(call) for call in output.call_args_list)
+            self.assertTrue(all(p.name in printed for p in sets[:3]))
+            self.assertNotIn(sets[3].name, printed)
+
+    def test_retention_keeps_newest_30_excludes_nonsets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = datetime.datetime(2026, 1, 1)
+            sets = [self.make_set(root, base + datetime.timedelta(days=n)) for n in range(33)]
+            partial = root / ".20270101T000000Z-abcdefgh.partial"
+            partial.mkdir()
+            foreign = self.make_set(root, base + datetime.timedelta(days=40), hostname="other")
+            malformed = self.make_set(root, base + datetime.timedelta(days=41))
+            (malformed / "SHA256SUMS").write_text("broken")
+            extra = self.make_set(root, base + datetime.timedelta(days=42))
+            (extra / "notes").write_text("keep")
+            linked = root / "20270101T000000Z-abcdefgh"
+            linked.symlink_to(sets[0], target_is_directory=True)
+            with patch.object(backup, "check_mount"), patch.object(backup.socket, "gethostname", return_value="wayne"):
+                count, removed = backup.retention(root, SOURCE, "test-volume", published=sets[-1])
+            self.assertEqual((count, removed), (33, 3))
+            self.assertTrue(all(not p.exists() for p in sets[:3]))
+            self.assertTrue(all(p.exists() for p in sets[3:]))
+            self.assertTrue(partial.exists() and foreign.exists() and malformed.exists() and extra.exists())
+            self.assertTrue(linked.is_symlink())
+
+    def test_retention_preserves_every_set_below_limit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            item = self.make_set(root, datetime.datetime(2020, 1, 1))
+            with patch.object(backup, "check_mount"), patch.object(backup.socket, "gethostname", return_value="wayne"):
+                self.assertEqual(backup.retention(root, SOURCE, "test-volume", published=item), (1, 0))
+            self.assertTrue(item.exists())
+
+    def test_retention_rejects_clock_reversal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            old = self.make_set(root, datetime.datetime(2020, 1, 1))
+            future = self.make_set(root, datetime.datetime(2030, 1, 1))
+            with patch.object(backup, "check_mount"), patch.object(backup.socket, "gethostname", return_value="wayne"):
+                with self.assertRaisesRegex(RuntimeError, "newer"):
+                    backup.retention(root, SOURCE, "test-volume", published=old)
+            self.assertTrue(old.exists() and future.exists())
+
+    def test_retention_refuses_unexpected_mount_before_deleting(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(backup, "check_mount", side_effect=RuntimeError("wrong mount")):
+            with self.assertRaisesRegex(RuntimeError, "wrong mount"):
+                backup.retention(Path(temp), SOURCE, "test-volume")
+
+    def test_retention_dry_run_does_not_capture_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = argparse.Namespace(staging=Path(temp), destination=Path(temp), source=SOURCE, volume="test-volume")
+            with patch.object(backup.sys, "argv", ["backup", "--retention-dry-run"]), \
+                    patch.object(backup.os, "geteuid", return_value=0), \
+                    patch.object(backup, "load_config", return_value=config), \
+                    patch.object(backup, "retention") as retain, patch.object(backup, "backup") as capture, \
+                    patch.object(backup, "preflight") as preflight:
+                backup.main()
+            retain.assert_called_once_with(config.destination, config.source, config.volume, dry_run=True)
+            capture.assert_not_called()
+            preflight.assert_not_called()
 
 
 if __name__ == "__main__":
