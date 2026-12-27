@@ -96,7 +96,8 @@ def git(repo, *args):
 
 def check_mount(destination, expected_source):
     # Access triggers systemd's automount. Reject autofs and local fallbacks.
-    run("timeout", "30", "stat", str(destination / "."), timeout=35)
+    # Keep the literal /. so path resolution enters the automounted directory.
+    run("timeout", "30", "stat", str(destination) + "/.", timeout=35)
     entries = json.loads(run("findmnt", "-J", "-T", str(destination),
                              "-o", "SOURCE,FSTYPE,TARGET"))["filesystems"]
     if not any(e["source"] == expected_source and e["fstype"] in ("nfs", "nfs4")
