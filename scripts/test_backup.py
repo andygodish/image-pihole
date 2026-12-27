@@ -185,8 +185,9 @@ class BackupTests(unittest.TestCase):
     def test_accepts_expected_nfs_export(self):
         listing = {"filesystems": [{"source": SOURCE, "fstype": "nfs4",
                                     "target": "/mnt/pihole-backups"}]}
-        with patch.object(backup, "run", side_effect=["", json.dumps(listing)]):
+        with patch.object(backup, "run", side_effect=["", json.dumps(listing)]) as run:
             backup.check_mount(Path("/mnt/pihole-backups"), SOURCE)
+        run.assert_any_call("timeout", "30", "stat", "/mnt/pihole-backups/.", timeout=35)
 
     def test_publish_verifies_then_renames(self):
         with tempfile.TemporaryDirectory() as temp:
