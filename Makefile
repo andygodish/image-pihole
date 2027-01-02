@@ -6,7 +6,7 @@ FULL_TAG       := $(REGISTRY)/$(IMAGE_NAME):$(VERSION_TAG)
 LATEST_TAG     := $(REGISTRY)/$(IMAGE_NAME):latest
 REPO_ROOT      := $(CURDIR)
 PLATFORMS      ?= linux/amd64,linux/arm64
-RENOVATE_IMAGE ?= renovate/renovate:45.55.0
+RENOVATE_IMAGE ?= renovate/renovate:45.61.2
 COMPOSE        := docker compose
 
 .DEFAULT_GOAL := help
